@@ -151,8 +151,14 @@ def get_topics(topic_matrix, vocab, n_top_words = 10):
     return topics
 
 def vmf_perplexity(tensor_te, mu_final, kappa_final, alpha, N=1000):
+    assert isinstance(alpha, float), "Alpha has to be a float scalar, we only support symmetric Dirichlets"
+    assert alpha > 0, "Dirichlet alpha has to greater than 0"
+    
     M = mu_final.shape[0]
     S = mu_final.shape[1]
+    num_topic = mu_final.shape[-2]
+    alpha = torch.full((num_topic,), alpha)
+
     result = 0
     for i,doc_te in enumerate(tensor_te):
         prior_pi = dist.Dirichlet(alpha).sample([M, N]).unsqueeze(-3)
