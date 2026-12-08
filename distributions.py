@@ -105,14 +105,18 @@ class SphericalDirichletDistribution:
     def __init__(self, alpha):
         assert isinstance(alpha, float), "Alpha has to be a float scalar, we only support symmetric Dirichlets"
         assert alpha > 0, "Dirichlet alpha has to greater than 0"
-        if alpha >= 0.5:
+        if alpha == 0.5:
             self.unnormalized_log_prob = self.unnormalized_log_prob_spherical_dirichlet
             self.pi_sphere_to_pi = lambda x : x ** 2
             self.pi_to_pi_sphere = lambda x : x ** 0.5
-        elif alpha < 0.5:
+        elif alpha <= 1.0:
             self.unnormalized_log_prob = self.unnormalized_log_prob_power_spherical_dirichlet
             self.pi_sphere_to_pi = lambda x : (unnormalized_pi := x.abs() ** (1/alpha)) / unnormalized_pi.sum(dim=-1, keepdim=True)
             self.pi_to_pi_sphere = lambda x : F.normalize(x ** alpha, p=2, dim=-1) 
+        elif alpha > 1.0:
+            self.unnormalized_log_prob = self.unnormalized_log_prob_6th_power_spherical_dirichlet
+            self.pi_sphere_to_pi = lambda x : (unnormalized_pi := x.abs() ** 6) / unnormalized_pi.sum(dim=-1, keepdim=True)
+            self.pi_to_pi_sphere = lambda x : F.normalize(x ** (1/6), p=2, dim=-1) 
         self.alpha = alpha
         
     def unnormalized_log_prob_spherical_dirichlet(self, pi_sphere):
@@ -120,6 +124,10 @@ class SphericalDirichletDistribution:
 
     def unnormalized_log_prob_power_spherical_dirichlet(self, pi_sphere):
         return -self.alpha * pi_sphere.shape[-1] * (pi_sphere.abs() ** (1/self.alpha)).sum(dim=-1).log()
+
+    def unnormalized_log_prob_6th_power_spherical_dirichlet(self, pi_sphere):
+            abs_pi_sphere = pi_sphere.abs()
+            return (6*self.alpha-1) * abs_pi_sphere.log().sum(dim=-1) - self.alpha * pi_sphere.shape[-1] * (abs_pi_sphere ** 6).sum(dim=-1).log()
 
 
 class JointDistribution:
