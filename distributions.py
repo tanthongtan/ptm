@@ -28,8 +28,15 @@ class Initialization:
         kappa_approx = (random_mrl * (self.vocab_size - random_mrl ** 2)) / (1 - random_mrl ** 2)
         return kappa_approx
 
+    # all 6 initialize actual rho close to 1
+    def get_initial_rho_rn(self):
+        return torch.full((self.M, self.num_tr), 6.0)
+
 
 #probability densities
+
+def unnormalized_log_prob_beta_sigmoid_rho_rn(a, b, rho_rn):
+    return a * F.logsigmoid(rho_rn) + b * F.logsigmoid(-rho_rn)
 
 def log_prob_von_mises_fisher_single_datapoint(natural_param, X):
     logcdk = Logcdk.apply
@@ -169,19 +176,32 @@ class SamJointDistribution(JointDistribution):
 
 class VptmJointDistribution(JointDistribution):
 
-    def __init__(self, alpha, c, mu0, v, positive = False):        
+    def __init__(self, alpha, c, mu0, v, positive = False, a = 100, b = 1):        
         self.c = c
         self.mu0 = mu0
         self.v = v
         self.positive = positive
         self.spherical_dirichlet = SphericalDirichletDistribution(alpha=alpha)
+        self.a = a
+        self.b = b
 
     def unnormalized_log_prob_per_chain(self, params, x, idx, beta=1):
+        # pi part
         pi_sphere = params['pi_sphere']
         pi = self.spherical_dirichlet.pi_sphere_to_pi(pi_sphere)
         M = pi.shape[0]
         chain_indices = torch.arange(M, dtype=torch.long, device=pi.device).unsqueeze(-1)
         pi_chosen = pi[chain_indices, idx]
+
+        # rho part
+        beta_prior = 0
+        if 'rho_rn' in params:
+            rho_rn = params['rho_rn']
+            rho = torch.sigmoid(rho_rn)
+            rho_chosen = rho[chain_indices, idx]
+            pi_chosen *= rho_chosen.unsqueeze(-1)
+            beta_prior = unnormalized_log_prob_beta_sigmoid_rho_rn(a=self.a, b=self.b, rho_rn=rho_rn).sum(dim=-1)
+
 
         scaling_factor = pi.shape[-2]/pi_chosen.shape[-2]
         
@@ -194,7 +214,8 @@ class VptmJointDistribution(JointDistribution):
             
         return beta * scaling_factor * log_prob_vptm_likelihood(pi=pi_chosen, kappa=kappa, mu=mu, X=x).sum(dim=-1) \
                 + log_prob_vmf_conjugate_prior(self.c, self.v, self.mu0, mu, kappa).sum(dim=-1) \
-                + self.spherical_dirichlet.unnormalized_log_prob(pi_sphere).sum(dim=-1) 
+                + self.spherical_dirichlet.unnormalized_log_prob(pi_sphere).sum(dim=-1) \
+                + beta_prior
 
 
                 

@@ -150,7 +150,7 @@ def get_topics(topic_matrix, vocab, n_top_words = 10):
         topics.append(list(topic_words))
     return topics
 
-def vmf_perplexity(tensor_te, mu_final, kappa_final, alpha, N=1000):
+def vmf_perplexity(tensor_te, mu_final, kappa_final, alpha, N=1000, a=None, b=None):
     assert isinstance(alpha, float), "Alpha has to be a float scalar, we only support symmetric Dirichlets"
     assert alpha > 0, "Dirichlet alpha has to greater than 0"
     
@@ -165,6 +165,9 @@ def vmf_perplexity(tensor_te, mu_final, kappa_final, alpha, N=1000):
         if isinstance(kappa_final, Number):
             avg = kappa_final * F.normalize(torch.matmul(prior_pi,mu_final), p=2, dim=-1)
         else:
+            if a is not None and b is not None:
+                prior_rho = dist.Beta(a, b).sample([M, 1, N, 1])
+                prior_pi *= prior_rho
             avg = torch.matmul(prior_pi, kappa_final.unsqueeze(-1) * mu_final)
         log_likelihood = D.log_prob_von_mises_fisher_single_datapoint(avg, doc_te)
         result += torch.logsumexp(log_likelihood, dim=[-2,-1]) - np.log(N * S)
@@ -381,7 +384,8 @@ def load_torch_obj(path_string):
 def save_checkpoint(i, settings_dict, params, vs, pi_sphere_samples, mu_samples, kappa_samples, 
                     history, history_iterations, extended_history, extended_history_iterations,
                     meta_history, topic_history, topic_history_iterations,
-                    path_string
+                    path_string, 
+                    rho_rn_samples=None,
                     ):
     save_torch_obj({
         "i": i,
@@ -397,7 +401,8 @@ def save_checkpoint(i, settings_dict, params, vs, pi_sphere_samples, mu_samples,
         "extended_history_iterations": extended_history_iterations,
         "meta_history": meta_history,
         "topic_history": topic_history,
-        "topic_history_iterations": topic_history_iterations
+        "topic_history_iterations": topic_history_iterations,
+        "rho_rn_samples": rho_rn_samples,
     }, path_string=path_string)
 
 def load_checkpoint(path_string):
@@ -405,10 +410,10 @@ def load_checkpoint(path_string):
     
     all_keys_list = ["i", "settings_dict", "params", "vs", "pi_sphere_samples", "mu_samples", "kappa_samples", 
      "history", "history_iterations", "extended_history", "extended_history_iterations", 
-     "meta_history", "topic_history", "topic_history_iterations"]
+     "meta_history", "topic_history", "topic_history_iterations", "rho_rn_samples"]
     (i, settings_dict, params, vs, pi_sphere_samples, mu_samples, kappa_samples, 
         history, history_iterations, extended_history, extended_history_iterations, 
-        meta_history, topic_history, topic_history_iterations
+        meta_history, topic_history, topic_history_iterations, rho_rn_samples,
     ) = [checkpoint_dict[key] for key in all_keys_list]
 
     M = settings_dict["M"]
@@ -420,7 +425,7 @@ def load_checkpoint(path_string):
 
     return (i, settings_dict, params, vs, pi_sphere_samples, mu_samples, kappa_samples, 
             history, history_iterations, extended_history, extended_history_iterations, 
-            meta_history, topic_history, topic_history_iterations)
+            meta_history, topic_history, topic_history_iterations, rho_rn_samples,)
 
 
 #epsilon heuristics for vptm and sam
