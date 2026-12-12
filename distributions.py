@@ -28,9 +28,9 @@ class Initialization:
         kappa_approx = (random_mrl * (self.vocab_size - random_mrl ** 2)) / (1 - random_mrl ** 2)
         return kappa_approx
 
-    # all 6 initialize actual rho close to 1
-    def get_initial_rho_rn(self):
-        return torch.full((self.M, self.num_tr), 6.0)
+    def get_initial_rho_rn(self, a=200, b=1):
+        init_rho = dist.Beta(a, b).sample((self.M, self.num_tr))
+        return torch.logit(init_rho)
 
 
 #probability densities
