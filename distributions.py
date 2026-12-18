@@ -156,21 +156,22 @@ class SamJointDistribution(JointDistribution):
         self.spherical_dirichlet = SphericalDirichletDistribution(alpha=alpha)
         
     def unnormalized_log_prob_per_chain(self, params, x, idx, beta=1):
+        # pi part
         pi_sphere = params['pi_sphere']
-        pi = self.spherical_dirichlet.pi_sphere_to_pi(pi_sphere)
-        M = pi.shape[0]
-        chain_indices = torch.arange(M, dtype=torch.long, device=pi.device).unsqueeze(-1)
-        pi_chosen = pi[chain_indices, idx]
+        M = pi_sphere.shape[0]
+        chain_indices = torch.arange(M, dtype=torch.long, device=pi_sphere.device).unsqueeze(-1)
+        pi_sphere_chosen = pi_sphere[chain_indices, idx]
+        pi_chosen = self.spherical_dirichlet.pi_sphere_to_pi(pi_sphere_chosen)
 
-        scaling_factor = pi.shape[-2]/pi_chosen.shape[-2]
+        scaling_factor = pi_sphere.shape[-2]/pi_sphere_chosen.shape[-2]
 
         mu = params['mu']
         if self.positive == True:
             mu = torch.abs(mu)
 
-        return beta * scaling_factor * log_prob_sam_likelihood(pi=pi_chosen, kappa=self.kappa1, mu=mu, X=x).sum(dim=-1) \
-                + self.c0 * (self.mu0 * mu).sum(dim=-1).sum(dim=-1) \
-                + self.spherical_dirichlet.unnormalized_log_prob(pi_sphere).sum(dim=-1)
+        return scaling_factor * (beta * log_prob_sam_likelihood(pi=pi_chosen, kappa=self.kappa1, mu=mu, X=x).sum(dim=-1) \
+                + self.spherical_dirichlet.unnormalized_log_prob(pi_sphere_chosen).sum(dim=-1)) \
+                + self.c0 * (self.mu0 * mu).sum(dim=-1).sum(dim=-1) 
 
 
 
@@ -188,23 +189,23 @@ class VptmJointDistribution(JointDistribution):
     def unnormalized_log_prob_per_chain(self, params, x, idx, beta=1):
         # pi part
         pi_sphere = params['pi_sphere']
-        pi = self.spherical_dirichlet.pi_sphere_to_pi(pi_sphere)
-        M = pi.shape[0]
-        chain_indices = torch.arange(M, dtype=torch.long, device=pi.device).unsqueeze(-1)
-        pi_chosen = pi[chain_indices, idx]
+        M = pi_sphere.shape[0]
+        chain_indices = torch.arange(M, dtype=torch.long, device=pi_sphere.device).unsqueeze(-1)
+        pi_sphere_chosen = pi_sphere[chain_indices, idx]
+        pi_chosen = self.spherical_dirichlet.pi_sphere_to_pi(pi_sphere_chosen)
 
         # rho part
         beta_prior = 0
         if 'rho_rn' in params:
             rho_rn = params['rho_rn']
-            rho = torch.sigmoid(rho_rn)
-            rho_chosen = rho[chain_indices, idx]
+            rho_rn_chosen = rho_rn[chain_indices, idx]
+            rho_chosen = torch.sigmoid(rho_rn_chosen)
             pi_chosen *= rho_chosen.unsqueeze(-1)
-            beta_prior = unnormalized_log_prob_beta_sigmoid_rho_rn(a=self.a, b=self.b, rho_rn=rho_rn).sum(dim=-1)
+            beta_prior = unnormalized_log_prob_beta_sigmoid_rho_rn(a=self.a, b=self.b, rho_rn=rho_rn_chosen).sum(dim=-1)
 
+        scaling_factor = pi_sphere.shape[-2]/pi_sphere_chosen.shape[-2]
 
-        scaling_factor = pi.shape[-2]/pi_chosen.shape[-2]
-        
+        #global parameters
         mu = params['mu']
         if self.positive == True:
             mu = torch.abs(mu)
@@ -212,10 +213,10 @@ class VptmJointDistribution(JointDistribution):
         kappa = params['kappa']
         assert kappa.shape == mu.shape[:-1], f"Expected shape {mu.shape[:-1]}, got {kappa.shape}"
             
-        return beta * scaling_factor * log_prob_vptm_likelihood(pi=pi_chosen, kappa=kappa, mu=mu, X=x).sum(dim=-1) \
-                + log_prob_vmf_conjugate_prior(self.c, self.v, self.mu0, mu, kappa).sum(dim=-1) \
-                + self.spherical_dirichlet.unnormalized_log_prob(pi_sphere).sum(dim=-1) \
-                + beta_prior
+        return scaling_factor * (beta * log_prob_vptm_likelihood(pi=pi_chosen, kappa=kappa, mu=mu, X=x).sum(dim=-1) \
+                + self.spherical_dirichlet.unnormalized_log_prob(pi_sphere_chosen).sum(dim=-1) \
+                + beta_prior) \
+                + log_prob_vmf_conjugate_prior(self.c, self.v, self.mu0, mu, kappa).sum(dim=-1) 
 
 
                 
