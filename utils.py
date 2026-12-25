@@ -25,6 +25,9 @@ from pathlib import Path
 import hashlib
 import io
 from collections import defaultdict
+from geodesic import GeodesicMonteCarlo
+import geodesic as g
+
 
 def get_topic_uniqueness(top_words_idx_all_topics):
     """
@@ -438,3 +441,85 @@ def get_epsilon_kappa(lambda_kappa, num_tr, vocab_size):
 
 def get_epsilon_pi(lambda_pi, vocab_size):
     return lambda_pi / math.sqrt(vocab_size)
+
+
+
+# Thermodynamic integration
+
+def vmf_perplexity_ti(tensor_te, mu_final, kappa_final, 
+                      epsilon_pi_sphere, 
+                      epsilon_rho, alpha, a=None, b=None,
+                      zeta_pi_sphere=0.01,
+                      zeta_rho=0.01,
+                      num_iter=2000, num_burn=100, sampling_interval=10,
+                      ):
+    assert isinstance(alpha, float), "Alpha has to be a float scalar, we only support symmetric Dirichlets"
+    assert alpha > 0, "Dirichlet alpha has to greater than 0"
+
+    beta_powers = torch.linspace(0, 1, 50) ** 2
+
+    use_beta_prior = a is not None and b is not None
+    
+    M = mu_final.shape[0]
+    S = mu_final.shape[1]
+    M_ti = M * S
+    num_topic = mu_final.shape[-2]
+
+    mu_ti = mu_final.flatten(start_dim=0, end_dim=1)
+    kappa_ti = kappa_final.flatten(start_dim=0, end_dim=1)
+        
+    joint = (D.VptmConditionalDistribution(kappa=kappa_ti, mu=mu_ti, X=tensor_te, alpha=alpha, ) if a is None and b is None
+            else D.VptmConditionalDistribution(kappa=kappa_ti, mu=mu_ti, X=tensor_te, alpha=alpha, a=a, b=b)
+            )
+    #M, tensor_tr, S actually not used but passed to satisfy the API
+    gmc = GeodesicMonteCarlo(M=1, tensor_tr=tensor_te, S=1000000000000)
+
+    #randomly initialize model parameters
+    init = D.Initialization(num_topic=num_topic, num_tr=tensor_te.shape[0], vocab_size=tensor_te.shape[1], M=M_ti, joint=joint,)
+    pi_sphere = init.get_initial_pi_sphere(initial_alpha=alpha)
+    if use_beta_prior:
+        rho_rn = init.get_initial_rho_rn(a=a, b=b)
+
+    #declare GMC transition kernels
+    params = {'pi_sphere': pi_sphere,}
+    if use_beta_prior:
+        params.update({'rho_rn': rho_rn})
+    geodesics = {'pi_sphere': g.SphericalGeodesic(epsilon = epsilon_pi_sphere, zeta = zeta_pi_sphere), \
+                }
+    if use_beta_prior:
+        geodesics.update({
+            'rho_rn': g.RnGeodesic(epsilon=epsilon_rho, zeta=zeta_rho)
+        })
+    vs = {name: geodesics[name].projection(params[name],torch.randn_like(params[name])) for name in params}
+
+    ll_over_samples_beta = []
+    for beta_power in beta_powers:
+        lls = []
+        for i in range(num_iter):
+            params, vs = gmc.stochastic_transition(params, vs, geodesics, joint, beta=beta_power)
+
+            if i >= num_burn and (i+1) % sampling_interval == 0:
+                #get parameters#
+                pi_sphere = params['pi_sphere']
+
+                pi = joint.spherical_dirichlet.pi_sphere_to_pi(pi_sphere)
+
+                if use_beta_prior:
+                    rho_rn = params["rho_rn"]
+                    rho = torch.sigmoid(rho_rn)
+                    pi *= rho.unsqueeze(-1)
+                #
+
+                ll = joint.log_likelihood(pi=pi)
+                lls.append(ll)
+        ll_over_samples = torch.stack(lls).mean(0)
+        ll_over_samples_beta.append(ll_over_samples)
+    ll_over_samples_beta = torch.stack(ll_over_samples_beta)
+    log_marginal = torch.trapezoid(y=ll_over_samples_beta, x=beta_powers, dim=0)
+    log_marginal_chain_sample = log_marginal.reshape(M, S, -1)
+    perp_each_doc = torch.logsumexp(log_marginal_chain_sample, dim=1) - np.log(S)
+    perp = - perp_each_doc.mean(dim=-1)
+    return perp
+
+
+        

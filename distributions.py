@@ -219,6 +219,60 @@ class VptmJointDistribution(JointDistribution):
                 + log_prob_vmf_conjugate_prior(self.c, self.v, self.mu0, mu, kappa).sum(dim=-1) 
 
 
+#pi given X mu kappa, for perplexity calculation
+class VptmConditionalDistribution(JointDistribution):
+
+    def __init__(self, kappa, mu, X, alpha, a=None, b=None):
+        M = mu.shape[0]
+        vocab_size = mu.shape[-1]
+        num_topic = mu.shape[-2]
+        S = X.shape[0]
+
+        self.mu = mu
+        
+        topic_natural_params = kappa.unsqueeze(-1) * mu
+        
+        #get norm
+        self.gram_matrix = torch.matmul(topic_natural_params, topic_natural_params.transpose(-2,-1))
+    
+        #get dot
+        doc_topic_matmul = torch.mm(X, topic_natural_params.reshape(M*num_topic, vocab_size).T)
+        self.doc_topic_matmul = doc_topic_matmul.reshape(S, M, num_topic).transpose(-3, -2)
+
+        #same as in normal vptm
+        self.spherical_dirichlet = SphericalDirichletDistribution(alpha=alpha)
+        self.a = a
+        self.b = b
+
+    def unnormalized_log_prob_per_chain(self, params, x, idx, beta=1):
+        # pi part
+        pi_sphere = params['pi_sphere']
+        pi = self.spherical_dirichlet.pi_sphere_to_pi(pi_sphere)
+
+        # rho part
+        beta_prior = 0
+        if 'rho_rn' in params:
+            rho_rn = params['rho_rn']
+            rho = torch.sigmoid(rho_rn)
+            pi *= rho.unsqueeze(-1)
+            beta_prior = unnormalized_log_prob_beta_sigmoid_rho_rn(a=self.a, b=self.b, rho_rn=rho_rn).sum(dim=-1)
+        
+        return (beta * self.log_likelihood(pi=pi).sum(dim=-1) \
+                + self.spherical_dirichlet.unnormalized_log_prob(pi_sphere).sum(dim=-1) \
+                + beta_prior) 
+
+    def log_likelihood(self, pi):
+        logcdk = Logcdk.apply
+
+        squared_norm = (torch.matmul(pi, self.gram_matrix) * pi).sum(dim=-1)
+        norm = squared_norm ** 0.5
+
+        dot = (pi * self.doc_topic_matmul).sum(dim=-1)
+
+        return logcdk(self.mu.shape[-1], norm) + dot
+
+
+                 
                 
 class BvmfmixJointDistribution(JointDistribution):
     
